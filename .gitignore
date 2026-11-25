@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+build/
+dist/
+*.th
+*.safetensors
+*.part
+test_audio/**/separado/

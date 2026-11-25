@@ -1,0 +1,3 @@
+cuda-toolkit 13.2.2
+Licencia declarada: Ver archivo de licencia
+El paquete no incluye el texto. Proyecto: https://developer.nvidia.com/cuda-toolkit

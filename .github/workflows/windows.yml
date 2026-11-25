@@ -1,0 +1,70 @@
+name: windows-build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Instalar dependencias (versiones fijadas)
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-dev.txt
+
+      - name: Pruebas
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m pytest -q
+
+      - name: Licencias (desde los paquetes instalados)
+        shell: pwsh
+        run: |
+          python scripts/collect_licenses.py
+          New-Item -ItemType Directory -Force LICENSES\pyside6 | Out-Null
+          Invoke-WebRequest https://www.gnu.org/licenses/lgpl-3.0.txt -OutFile LICENSES\pyside6\LGPL-3.0.txt
+          Invoke-WebRequest https://www.gnu.org/licenses/gpl-3.0.txt -OutFile LICENSES\pyside6\GPL-3.0.txt
+
+      - name: PyInstaller
+        run: python -m PyInstaller packaging\separa.spec --noconfirm --clean
+
+      - name: El motor empaquetado arranca
+        shell: pwsh
+        run: |
+          $out = & .\dist\SeparaStudio\SeparaEngine.exe --engine status
+          Write-Host $out
+          if (-not ($out -match '"type": "status"')) { exit 1 }
+
+      - name: Sin pesos de modelo en la distribución
+        shell: pwsh
+        run: |
+          $th = Get-ChildItem -Recurse dist\SeparaStudio -Include *.th,*.safetensors
+          if ($th) { Write-Error "Pesos encontrados: $th"; exit 1 }
+
+      - name: Instalador (Inno Setup)
+        shell: pwsh
+        run: |
+          choco install innosetup --no-progress -y
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" packaging\installer.iss
+
+      - name: Hashes
+        shell: pwsh
+        run: |
+          Compress-Archive dist\SeparaStudio dist\release\SeparaStudio-portable-x64.zip -Force
+          Get-ChildItem dist\release -File | % { "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)" } | Tee-Object dist\release\SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SeparaStudio-windows-x64
+          path: dist/release/
