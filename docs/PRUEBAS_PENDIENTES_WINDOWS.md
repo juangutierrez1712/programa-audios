@@ -3,16 +3,18 @@
 Este proyecto se construyó y probó en **Linux** (no había Windows ni acceso a los pesos del modelo
 en ese entorno). Abajo, qué está comprobado y qué hay que comprobar en un PC con Windows.
 
-## Verificado automáticamente (28 pruebas, `pytest`)
+## Verificado automáticamente (40 pruebas, `pytest`)
 
-- Canal completo con un separador «oráculo» (devuelve las pistas reales): solo bajo → Bajo + Otros;
-  la suma reconstruye la mezcla (error < 1e-5); con todo seleccionado «Otros» vacío no se exporta.
+- Canal completo con un separador «oráculo» (devuelve las pistas reales): se guardan las seis pistas,
+  suman la mezcla (error < 1e-5) y las vacías o débiles quedan marcadas, no ocultas.
+- «Exportar pistas…»: elegidas + «Otros» con el resto reconstruyen la mezcla; melodía y sus orígenes
+  no se pueden exportar juntas (el diálogo las desmarca).
 - **Arquitectura real de Demucs HTDemucs 6 fuentes** (pesos aleatorios): formas, segmentación de
   canciones largas, progreso y complemento «Otros» exacto.
 - Misma duración, frecuencia y canales que la entrada (mono, 48 kHz, MP3).
 - Rutas con espacios, tildes, ñ y Unicode. Sin temporales residuales. Cancelación.
-- Melodía/armonía: melodía + armonía = entrada; las notas MIDI coinciden con la melodía real (> 85 %);
-  no se inventan pistas cuando no queda material.
+- Melodía/armonía (paso aparte, comando `melody`): melodía + armonía = pistas de origen; las notas MIDI
+  coinciden con la melodía real (> 85 %); se silencian los orígenes al cargarlas.
 - Mezclador: reproducción idéntica a la exportación muestra a muestra; mute/volumen sin detener ni
   rebobinar; seek con crossfade sin discontinuidad; pausa/continuar; solo + mute; recorte (preguntar,
   bajar ganancia, float).
@@ -26,7 +28,7 @@ en ese entorno). Abajo, qué está comprobado y qué hay que comprobar en un PC 
 
 | # | Prueba | Cómo |
 |---|---|---|
-| 1 | Entorno y pruebas | `scripts\setup_dev.ps1` → deben pasar las 28 pruebas |
+| 1 | Entorno y pruebas | `scripts\setup_dev.ps1` → deben pasar las 40 pruebas |
 | 2 | Descarga y verificación del modelo | botón «Descargar modelo» o `--engine install-model` |
 | 3 | **Calidad real** | `scripts\evaluate.py` con la canción sintética y con 2–3 multipistas reales |
 | 4 | Reproducción | play/pausa/stop, espacio, mute/solo/volumen durante la reproducción, seek arrastrando |

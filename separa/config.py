@@ -83,17 +83,17 @@ STEMS: list[StemDef] = [
     StemDef("piano", "Piano y teclados", "Piano", "#5CC8FF", "demucs",
             "Piano. Los teclados y sintetizadores pueden quedar en «Otros»."),
     StemDef("melody", "Melodía", "Melodia", "#F7E463", "derived",
-            "Línea melódica predominante del material con altura definida "
-            "que no hayas separado ya.", experimental=True),
+            "Línea melódica predominante de las pistas de origen elegidas.", experimental=True),
     StemDef("harmony", "Armonía", "Armonia", "#C792EA", "derived",
-            "El resto del material con altura definida (acompañamiento).",
-            experimental=True),
+            "El resto de las pistas de origen (acompañamiento).", experimental=True),
     StemDef("other", "Otros", "Otros", "#A0A7B4", "complement",
-            "Todo lo que no se haya seleccionado. Siempre se calcula para que "
-            "la suma de pistas reconstruya la mezcla."),
+            "Todo lo que el modelo no reconoce como los demás instrumentos "
+            "(vientos, cuerdas, sintetizadores…)."),
 ]
 
 STEM_BY_ID = {s.id: s for s in STEMS}
+# Las seis pistas que produce el modelo, en orden de presentación. Suman la mezcla.
+BASE_STEMS = ["vocals", "drums", "bass", "guitar", "piano", "other"]
 DEMUCS_STEMS = ["drums", "bass", "other", "vocals", "guitar", "piano"]  # orden de htdemucs_6s
 SELECTABLE = ["vocals", "drums", "bass", "guitar", "piano"]
 MELODY_OPTION = "melody_harmony"

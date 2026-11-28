@@ -66,6 +66,8 @@ def stylesheet(name: str) -> str:
     #TrackRow {{ background: {p['surface2']}; border-radius: 10px; }}
     #TrackRow QWidget {{ background: transparent; }}
     #TrackRow QLabel#Badge {{ background: {p['muted']}; }}
+    #TrackRow QLabel#BadgeWarn, QLabel#BadgeWarn {{ color: #1A1300; background: #F2C14E; border-radius: 6px; padding: 1px 6px; font-size: 7.5pt; font-weight: 700; }}
+    QPushButton#Accent {{ border: 1px solid {p['accent']}; color: {p['text']}; font-weight: 600; }}
     #TrackRow QLabel#Badge, QLabel#Badge {{ color: {p['bg']}; background: {p['muted']}; border-radius: 6px; padding: 1px 6px; font-size: 7.5pt; font-weight: 700; }}
     QMenuBar {{ background: {p['bg']}; }}
     QMenuBar::item:selected, QMenu::item:selected {{ background: {p['surface2']}; }}

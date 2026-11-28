@@ -28,6 +28,9 @@ class TrackState:
     mute: bool = False
     solo: bool = False
     experimental: bool = False
+    status: str = "ok"                       # ok | weak | empty (nivel detectado)
+    rms_db: float | None = None
+    sources: list[str] = field(default_factory=list)  # derivadas: pistas de origen
     extra: dict = field(default_factory=dict)
 
 

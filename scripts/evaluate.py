@@ -59,7 +59,7 @@ def main():
     refs = {k: folder / "referencia" / f"{v}.wav" for k, v in REF_NAMES.items()
             if (folder / "referencia" / f"{v}.wav").exists()}
     out = Path(tempfile.mkdtemp(prefix="separa_eval_"))
-    res = run(Request(str(mix_path), str(out), list(refs), device=args.device, shifts=args.shifts),
+    res = run(Request(str(mix_path), str(out), device=args.device, shifts=args.shifts),
               emit=_progress)
     print(" " * 70, end="\r")
     mix, sr = audio_io.read(mix_path)
@@ -72,7 +72,9 @@ def main():
             print(f"  {REF_NAMES[k]:10s}  NO GENERADA (ver notas)")
             continue
         assert est[k].shape == mix.shape, "duración o canales distintos"
-        print(f"  {REF_NAMES[k]:10s}  SDR {sdr(r, est[k]):6.2f} dB")
+        status = next(t.status for t in res.tracks if t.id == k)
+        flag = {"weak": "  (posiblemente vacía)", "empty": "  (vacía)"}.get(status, "")
+        print(f"  {REF_NAMES[k]:10s}  SDR {sdr(r, est[k]):6.2f} dB{flag}")
     total = sum(est.values())
     err_db = audio_io.rms_db(total - mix)
     rec_ok = err_db < -60

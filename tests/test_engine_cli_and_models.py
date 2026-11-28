@@ -32,7 +32,7 @@ def test_status_reports_missing_model():
 
 
 def test_separate_without_model_fails_clearly(song, tmp_path):
-    code, ev, _ = run_engine(["separate", "--input", song["path"], "--out", str(tmp_path), "--stems", "bass"])
+    code, ev, _ = run_engine(["separate", "--input", song["path"], "--out", str(tmp_path)])
     assert code == 1
     err = ev[-1]
     assert err["type"] == "error" and err["code"] == "MODEL_MISSING"
@@ -45,7 +45,7 @@ def test_bad_format_error(tmp_path):
     bad.write_bytes(b"hola")
     root = Path(os.environ["SEPARA_DATA_DIR"]) / "Models"
     root.mkdir(parents=True, exist_ok=True)
-    code, ev, _ = run_engine(["separate", "--input", str(bad), "--out", str(tmp_path), "--stems", "bass"])
+    code, ev, _ = run_engine(["separate", "--input", str(bad), "--out", str(tmp_path)])
     assert ev[-1]["code"] == "FORMAT"
 
 
@@ -70,8 +70,7 @@ def test_error_classification():
 
 
 def test_missing_input_is_not_found(tmp_path):
-    code, ev, _ = run_engine(["separate", "--input", str(tmp_path / "no existe.wav"), "--out", str(tmp_path),
-                              "--stems", "bass"])
+    code, ev, _ = run_engine(["separate", "--input", str(tmp_path / "no existe.wav"), "--out", str(tmp_path)])
     assert ev[-1]["code"] == "NOT_FOUND"
 
 
@@ -134,3 +133,14 @@ def test_engine_client_does_not_give_engine_a_stdin_pipe(monkeypatch):
     c.start(["status"])
     assert seen["stdin"] is subprocess.DEVNULL
     assert "--cancel-file" in seen["cmd"] and "--parent-pid" in seen["cmd"]
+
+
+def test_melody_command(song, oracle, tmp_path):
+    from separa.engine.separator import Request, run
+
+    res = run(Request(song["path"], str(tmp_path)), backend_factory=oracle)
+    code, ev, _ = run_engine(["melody", "--folder", res.folder, "--sources", "vocals,piano"])
+    assert code == 0, ev
+    done = ev[-1]
+    assert done["type"] == "done" and [t["id"] for t in done["tracks"]] == ["melody", "harmony"]
+    assert done["tracks"][0]["sources"] == ["vocals", "piano"]

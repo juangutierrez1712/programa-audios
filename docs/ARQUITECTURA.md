@@ -20,7 +20,8 @@ interfaz WPF que lance `SeparaEngine.exe` con los mismos argumentos.
 SeparaStudio.exe (interfaz Qt)
    │  subprocess (lista de argumentos, CREATE_NO_WINDOW)
    ▼
-SeparaEngine.exe --engine --cancel-file <tmp> --parent-pid <pid> separate --input … --out … --stems bass,guitar
+SeparaEngine.exe --engine --cancel-file <tmp> --parent-pid <pid> separate --input … --out … --device auto
+SeparaEngine.exe --engine --cancel-file <tmp> --parent-pid <pid> melody --folder … --sources piano,other
    stdout → eventos JSON (uno por línea)      stderr/log → %LOCALAPPDATA%\SeparaStudio\Logs
    stdin  = NUL (nunca una tubería)
 ```
@@ -41,7 +42,7 @@ Windows; en Linux no ocurre). `tests/test_engine_cli_and_models.py` lo cubre.
 | `stage` | `stage`, `message`, `progress` (0–1) |
 | `progress` | `stage`, `progress` |
 | `warning` | `message` (p. ej. GPU no disponible → CPU) |
-| `track` | `id`, `name`, `path`, `color`, `rms_db`, `experimental` |
+| `track` | `id`, `name`, `path`, `color`, `rms_db`, `status` (`ok`/`weak`/`empty`), `experimental`, `sources` |
 | `done` | `folder`, `samplerate`, `frames`, `device`, `seconds`, `notes`, `tracks` |
 | `cancelled` | `message` |
 | `error` | `code` (`MODEL_MISSING`, `MODEL_HASH`, `FORMAT`, `PERMISSION`, `NOT_FOUND`, `MEMORY`, `DISK_FULL`, `DOWNLOAD_FAILED`, `INTERNAL`), `message`, `hint` |
@@ -49,16 +50,31 @@ Windows; en Linux no ocurre). `tests/test_engine_cli_and_models.py` lo cubre.
 
 ## Canal de separación (`separa/engine/separator.py`)
 
+Flujo «separar todo primero, elegir después».
+
 1. Lee el audio (soundfile/libsndfile: WAV, MP3, FLAC, OGG, AIFF; no hace falta FFmpeg).
 2. Convierte a estéreo 44,1 kHz para el modelo; normaliza como Demucs.
 3. Demucs `htdemucs_6s` en segmentos con solapamiento (canciones largas sin agotar memoria).
 4. Vuelve exactamente al formato de entrada (frecuencia, canales, número de muestras).
-5. El residuo de la red (mezcla − suma de fuentes) se suma a «other» del modelo: nada se pierde.
-6. Pistas seleccionadas → tal cual. Melodía/armonía (si se pide) → sobre el material melódico no
-   seleccionado (voces, guitarra, piano, otros). **Otros = mezcla − suma(pistas exportadas)**.
-7. Pistas por debajo de −60 dBFS RMS no se exportan (sin archivos silenciosos falsos) y se informa.
-8. Escritura atómica (temporal + renombrado) en `<carpeta elegida>\<nombre canción>\`,
-   WAV 32 bits float para que la suma sea exacta. Se escribe `informe_separacion.json`.
+5. El residuo de la red (mezcla − suma de fuentes) se suma a «Otros»: las seis pistas suman la mezcla.
+6. Se guardan **las seis** (WAV 32 bits float, escritura atómica) en
+   `<carpeta de trabajo>\<nombre canción>\`, con su nivel RMS y un estado:
+   `ok`, `weak` (30 dB o más por debajo de la mezcla: posiblemente vacía o solo sangrado) o
+   `empty` (< −60 dBFS). Nada se oculta: el usuario escucha y decide. Se escribe `informe_separacion.json`.
+
+### Melodía / armonía (`run_melody`, comando `melody`)
+
+Paso aparte sobre pistas ya separadas. Melodía + Armonía = suma exacta de las pistas de origen
+(guardadas en `sources`). Si hay voz entre los orígenes, la altura se sigue sobre la voz; si no, sobre el
+instrumento predominante (p. ej. la trompeta en «Otros»). Al cargarse, la interfaz silencia las pistas de
+origen para no oír el material dos veces.
+
+### Exportar pistas (`separa/stem_export.py`)
+
+El usuario elige pistas; opcionalmente se escribe `Otros.wav` = suma de pistas base − suma de las elegidas,
+de modo que lo exportado reconstruye la canción. Una derivada y sus orígenes no pueden ir juntas (el
+diálogo desmarca automáticamente la que entra en conflicto y el módulo lo rechaza igualmente).
+Destino por defecto: `<carpeta de la canción>\Exportadas\`.
 
 ## Mezclador (`separa/mixer.py`)
 

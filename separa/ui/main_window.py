@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, 
                                QSizePolicy, QVBoxLayout, QWidget)
 
 from .. import APP_ID, APP_NAME, __version__, audio_io, project
-from ..config import (AUDIO_EXTENSIONS, MELODY_OPTION, PROJECT_EXTENSION, SELECTABLE,
+from ..config import (AUDIO_EXTENSIONS, BASE_STEMS, PROJECT_EXTENSION,
                       STEM_BY_ID, logs_dir, models_dir, resource_path)
 from ..mixer import MixEngine, Player, TrackState, effective_gains, export_mix
 from .engine_client import EngineClient
@@ -167,41 +167,14 @@ class MainWindow(QMainWindow):
         self.file_info.setWordWrap(True)
         L.addWidget(self.file_info)
 
-        row = QHBoxLayout()
-        row.addWidget(section("2 · Qué separar"))
-        row.addStretch(1)
-        b_all = QPushButton("Todas")
-        b_all.setObjectName("Link")
-        b_none = QPushButton("Ninguna")
-        b_none.setObjectName("Link")
-        b_all.clicked.connect(lambda: self._set_all(True))
-        b_none.clicked.connect(lambda: self._set_all(False))
-        row.addWidget(b_all)
-        row.addWidget(b_none)
-        L.addLayout(row)
-        self.checks: dict[str, QCheckBox] = {}
-        for sid in SELECTABLE:
-            d = STEM_BY_ID[sid]
-            cb = QCheckBox(d.label)
-            cb.setChecked(True)
-            cb.setToolTip(d.description)
-            cb.toggled.connect(self._refresh_buttons)
-            self.checks[sid] = cb
-            L.addWidget(cb)
-        mel = QCheckBox("Melodía y armonía (experimental)")
-        mel.setToolTip("Divide el material melódico que no hayas separado ya en «Melodía» (línea "
-                       "principal) y «Armonía» (acompañamiento). Usa análisis de tono, no un modelo "
-                       "entrenado: funciona mejor con una voz o un solista claro. Exporta también "
-                       "un MIDI de la melodía.")
-        mel.toggled.connect(self._refresh_buttons)
-        self.checks[MELODY_OPTION] = mel
-        L.addWidget(mel)
-        note = QLabel("«Otros» se genera siempre con todo lo que no hayas seleccionado.")
+        note = QLabel("Se separan siempre las seis pistas: voces, batería, bajo, guitarra, piano "
+                      "y «Otros» (vientos, cuerdas, sintetizadores…). Después escuchas y eliges "
+                      "qué guardar.")
         note.setObjectName("Muted")
         note.setWordWrap(True)
         L.addWidget(note)
 
-        L.addWidget(section("3 · Carpeta de resultados"))
+        L.addWidget(section("2 · Carpeta de trabajo"))
         self.folder_btn = QPushButton("Elegir carpeta…")
         self.folder_btn.clicked.connect(self.choose_folder)
         L.addWidget(self.folder_btn)
@@ -210,7 +183,7 @@ class MainWindow(QMainWindow):
         self.folder_lbl.setWordWrap(True)
         L.addWidget(self.folder_lbl)
 
-        L.addWidget(section("4 · Procesador"))
+        L.addWidget(section("3 · Procesador"))
         self.device = QComboBox()
         self.device.addItem("Automático", "auto")
         self.device.addItem("CPU", "cpu")
@@ -228,7 +201,7 @@ class MainWindow(QMainWindow):
         L.addStretch(1)
         actions = QVBoxLayout()
         actions.setContentsMargins(14, 6, 14, 0)
-        self.go = QPushButton("Separar y exportar")
+        self.go = QPushButton("Separar")
         self.go.setObjectName("Primary")
         self.go.clicked.connect(self.start_separation)
         actions.addWidget(self.go)
@@ -305,6 +278,7 @@ class MainWindow(QMainWindow):
         T.addWidget(section("Pistas"))
         self.track_area = QScrollArea()
         self.track_area.setWidgetResizable(True)
+        self.track_area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.track_host = QWidget()
         self.track_lay = QVBoxLayout(self.track_host)
         self.track_lay.setContentsMargins(0, 0, 0, 0)
@@ -316,12 +290,22 @@ class MainWindow(QMainWindow):
         self.track_area.setWidget(self.track_host)
         T.addWidget(self.track_area, 1)
         brow = QHBoxLayout()
+        self.stems_btn = QPushButton("Exportar pistas…")
+        self.stems_btn.setObjectName("Accent")
+        self.stems_btn.setToolTip("Elige qué pistas guardar; lo no elegido puede ir a «Otros».")
+        self.stems_btn.clicked.connect(self.export_stems)
+        self.melody_btn = QPushButton("Melodía y armonía…")
+        self.melody_btn.setToolTip("Experimental: divide las pistas que elijas en melodía y "
+                                   "acompañamiento, y exporta la melodía como MIDI.")
+        self.melody_btn.clicked.connect(self.make_melody)
         self.export_btn = QPushButton("Exportar mezcla…")
         self.export_btn.clicked.connect(self.export_mix)
         self.save_btn = QPushButton("Guardar proyecto")
         self.save_btn.clicked.connect(self.save_project)
         self.open_btn = QPushButton("Abrir carpeta")
         self.open_btn.clicked.connect(lambda: self._open_dir(self.result_folder))
+        brow.addWidget(self.stems_btn)
+        brow.addWidget(self.melody_btn)
         brow.addWidget(self.export_btn)
         brow.addWidget(self.save_btn)
         brow.addStretch(1)
@@ -340,25 +324,19 @@ class MainWindow(QMainWindow):
         self.theme_btn.setText("Tema claro" if name == "dark" else "Tema oscuro")
 
     # ------------------------------------------------------------------ estado
-    def _set_all(self, on: bool):
-        for k, cb in self.checks.items():
-            if k != MELODY_OPTION:
-                cb.setChecked(on)
-
-    def selected(self) -> list[str]:
-        return [k for k, cb in self.checks.items() if cb.isChecked()]
-
     def _refresh_buttons(self):
         busy = self.client.running()
-        ready = bool(self.input_path and self.out_root and self.selected() and self.model_ok)
+        ready = bool(self.input_path and self.out_root and self.model_ok)
         self.go.setEnabled(ready and not busy)
-        self.go.setToolTip("" if ready else "Elige una canción, al menos una pista y la carpeta de resultados.")
-        self.cancel_btn.setVisible(busy and self._mode in ("separate", "download"))
+        self.go.setToolTip("" if ready else "Elige una canción y la carpeta de trabajo.")
+        self.cancel_btn.setVisible(busy and self._mode in ("separate", "download", "melody"))
         has = self.engine is not None
         for w in (self.play_btn, self.stop_btn, self.export_btn, self.save_btn, self.timeline):
             w.setEnabled(has)
+        for w in (self.stems_btn, self.melody_btn):
+            w.setEnabled(has and not busy and bool(self.result_folder))
         self.open_btn.setEnabled(bool(self.result_folder))
-        for w in list(self.checks.values()) + [self.folder_btn, self.device, self.drop]:
+        for w in [self.folder_btn, self.device, self.drop]:
             w.setEnabled(not busy)
 
     # ------------------------------------------------------------------ archivo
@@ -426,7 +404,6 @@ class MainWindow(QMainWindow):
         self.progress.setValue(0)
         self.stage.setText("Preparando…")
         self.client.start(["separate", "--input", self.input_path, "--out", self.out_root,
-                           "--stems", ",".join(self.selected()),
                            "--device", self.device.currentData()])
         self._refresh_buttons()
 
@@ -467,17 +444,18 @@ class MainWindow(QMainWindow):
             self.progress.setValue(1000)
             if self._mode == "download":
                 self.stage.setText(ev.get("message", "Modelo instalado."))
+            elif self._mode == "melody":
+                self._melody_done(ev)
             else:
-                self.stage.setText(f"Separación terminada en {ev['seconds']:.0f} s ({ev['device'].upper()}).")
+                self.stage.setText(f"Separación terminada en {ev['seconds']:.0f} s ({ev['device'].upper()}). "
+                                   "Escucha las pistas y usa «Exportar pistas…» para elegir qué guardar.")
                 self.detail.setText("\n".join(ev.get("notes", [])))
                 self.result_folder = ev["folder"]
-                states = [TrackState(id=t["id"], name=t["name"], path=t["path"], color=t["color"],
-                                     experimental=t.get("experimental", False)) for t in ev["tracks"]]
-                self.load_tracks(states)
+                self.load_tracks([self._state_from(t) for t in ev["tracks"]])
                 self.project_path = str(Path(ev["folder"]) / (Path(self.input_path).stem + PROJECT_EXTENSION))
                 self.save_project(silent=True)
         elif t == "cancelled":
-            self.stage.setText("Separación cancelada.")
+            self.stage.setText("Proceso cancelado.")
             self.progress.setValue(0)
         elif t == "error":
             self.stage.setText("No se pudo completar.")
@@ -494,6 +472,66 @@ class MainWindow(QMainWindow):
         elif mode == "status" and code != 0:
             self.model_lbl.setText("El motor no arrancó. Revisa Ayuda → Abrir carpeta de registros.")
         self._refresh_buttons()
+
+    @staticmethod
+    def _state_from(t: dict) -> TrackState:
+        return TrackState(id=t["id"], name=t["name"], path=t["path"], color=t["color"],
+                          experimental=t.get("experimental", False), status=t.get("status", "ok"),
+                          rms_db=t.get("rms_db"), sources=list(t.get("sources", [])))
+
+    # ------------------------------------------------------------------ exportar pistas / melodía
+    def export_stems(self):
+        if self.engine is None:
+            return
+        from ..stem_export import export_stems
+        from .dialogs import ExportStemsDialog
+
+        dlg = ExportStemsDialog(self.states, str(Path(self.result_folder) / "Exportadas"), self)
+        if not dlg.exec():
+            return
+        try:
+            r = export_stems(self.states, self.data, dlg.chosen(), dlg.dest(), self.sr, dlg.include_rest())
+        except ValueError as exc:
+            self._error("No se pudo exportar", str(exc), "")
+            return
+        except PermissionError:
+            self._error("Permiso denegado", "No se puede escribir en esa carpeta o un archivo está abierto "
+                        "en otro programa.", "Ciérralo o elige otra carpeta.")
+            return
+        names = ", ".join(Path(f).name for f in r["files"])
+        self.detail.setText(f"Exportadas en {r['folder']}: {names}")
+        self._open_dir(r["folder"])
+
+    def make_melody(self):
+        if self.engine is None or self.client.running():
+            return
+        from .dialogs import MelodyDialog
+
+        dlg = MelodyDialog(self.states, self)
+        if not dlg.exec():
+            return
+        self._mode = "melody"
+        self.progress.setValue(0)
+        self.stage.setText("Preparando melodía y armonía…")
+        self.client.start(["melody", "--folder", self.result_folder, "--sources", ",".join(dlg.sources())])
+        self._refresh_buttons()
+
+    def _melody_done(self, ev: dict):
+        new = [self._state_from(t) for t in ev["tracks"]]
+        srcs = set(new[0].sources) if new else set()
+        keep = [s for s in self.states if s.id not in ("melody", "harmony")]
+        for s in keep:  # evitar oír el material dos veces: se silencian las pistas de origen
+            if s.id in srcs:
+                s.mute = True
+        pos = self.engine.position() if self.engine else 0
+        self.load_tracks(keep + new)
+        if self.engine:
+            self.engine.seek(pos)
+        self.stage.setText(f"Melodía y armonía listas en {ev['seconds']:.0f} s.")
+        self.detail.setText("\n".join(ev.get("notes", [])) +
+                            "\nSe silenciaron sus pistas de origen para no oír el material dos veces.")
+        if self.project_path:  # nunca abrir un diálogo «Guardar como» por sorpresa
+            self.save_project(silent=True)
 
     # ------------------------------------------------------------------ pistas / reproductor
     def unload_tracks(self):

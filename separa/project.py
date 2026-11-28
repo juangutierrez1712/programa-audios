@@ -8,7 +8,7 @@ from pathlib import Path
 
 from .mixer import TrackState
 
-VERSION = 1
+VERSION = 2
 
 
 def save(path: str | os.PathLike, source: str, samplerate: int, tracks: list[TrackState]) -> None:
@@ -25,6 +25,7 @@ def save(path: str | os.PathLike, source: str, samplerate: int, tracks: list[Tra
                 "file": _rel(t.path, base),
                 "volume": round(t.volume, 4), "mute": t.mute, "solo": t.solo,
                 "experimental": t.experimental,
+                "status": t.status, "rms_db": t.rms_db, "sources": t.sources,
             }
             for t in tracks
         ],
@@ -46,7 +47,9 @@ def load(path: str | os.PathLike) -> tuple[dict, list[TrackState]]:
             p = path.parent / p
         tracks.append(TrackState(id=t["id"], name=t["name"], path=str(p), color=t.get("color", "#888"),
                                  volume=float(t.get("volume", 1.0)), mute=bool(t.get("mute")),
-                                 solo=bool(t.get("solo")), experimental=bool(t.get("experimental"))))
+                                 solo=bool(t.get("solo")), experimental=bool(t.get("experimental")),
+                                 status=t.get("status", "ok"), rms_db=t.get("rms_db"),
+                                 sources=list(t.get("sources", []))))
     return data, tracks
 
 

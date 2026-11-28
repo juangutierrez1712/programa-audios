@@ -38,9 +38,9 @@ def test_backend_shapes_and_progress(tiny_model):
 def test_full_pipeline_with_demucs_architecture(tiny_model, song, tmp_path):
     from separa.engine.separator import DemucsBackend, Request, run
 
-    res = run(Request(song["path"], str(tmp_path), ["vocals", "bass"]),
+    res = run(Request(song["path"], str(tmp_path)),
               backend_factory=lambda d: DemucsBackend(device="cpu", model=tiny_model))
     ids = [t.id for t in res.tracks]
-    assert ids[:2] == ["vocals", "bass"]
+    assert ids == ["vocals", "drums", "bass", "guitar", "piano", "other"]
     total = sum(sf.read(t.path, dtype="float32")[0] for t in res.tracks)
-    assert np.max(np.abs(total - song["mix"])) < 1e-4  # «Otros» complementa siempre
+    assert np.max(np.abs(total - song["mix"])) < 1e-4  # las seis suman la mezcla

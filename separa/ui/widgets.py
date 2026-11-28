@@ -183,7 +183,30 @@ class TrackRow(QFrame):
             b = QLabel("EXPERIMENTAL")
             b.setObjectName("Badge")
             lay.addWidget(b)
+        if state.status in ("weak", "empty"):
+            b = QLabel("POSIBLEMENTE VACÍA" if state.status == "weak" else "VACÍA")
+            b.setObjectName("BadgeWarn")
+            b.setToolTip("El modelo encontró muy poco en esta pista: puede que el instrumento no esté "
+                         "en la canción o que solo haya sangrado de otros. Escúchala con «S».")
+            lay.addWidget(b)
+            name.setStyleSheet("font-weight:600; color: palette(mid);")
+        if state.sources:
+            from ..config import STEM_BY_ID
+            full = "de " + ", ".join(STEM_BY_ID[x].label for x in state.sources)
+            src = QLabel(full)
+            src.setObjectName("Muted")
+            src.setToolTip(full)
+            src.setMaximumWidth(170)
+            src.setText(src.fontMetrics().elidedText(full, Qt.ElideRight, 170))
+            lay.addWidget(src)
         lay.addStretch(1)
+        if state.rms_db is not None:
+            lvl = QLabel(f"{state.rms_db:.0f} dB")
+            lvl.setObjectName("Muted")
+            lvl.setToolTip("Nivel medio de la pista (RMS, dBFS)")
+            lvl.setFixedWidth(52)
+            lvl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            lay.addWidget(lvl)
 
         self.mute = QPushButton("M")
         self.mute.setObjectName("Toggle")

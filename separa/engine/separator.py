@@ -1,12 +1,14 @@
-"""Canal de separación.
+"""Canal de separación: «separar todo primero, elegir después».
 
-Reglas (heredadas del documento de requisitos):
-* Solo se generan pistas que un modelo real produce. Nada de archivos vacíos.
-* «Otros» = mezcla − suma(pistas seleccionadas). Así la suma de todas las
-  pistas exportadas reconstruye la mezcla original (salvo redondeo float32).
-* Si «Otros» queda prácticamente en silencio (< -60 dBFS RMS) no se exporta.
-* Todas las pistas tienen la misma frecuencia de muestreo, canales y número
-  de muestras que el archivo de entrada.
+* El modelo calcula siempre sus seis fuentes en una sola pasada; se guardan
+  todas (elegir antes no ahorraría tiempo). La suma de las seis reconstruye la
+  mezcla original exacta (el residuo de la red va a «Otros»).
+* Cada pista lleva su nivel y un estado: "ok", "weak" (posiblemente vacía o
+  solo sangrado de otros instrumentos) o "empty". La decisión final es del oído
+  del usuario: nada se oculta ni se borra automáticamente.
+* Melodía/armonía es un paso aparte (`run_melody`) sobre pistas ya separadas:
+  melodía + armonía = suma exacta de las pistas de origen.
+* Todas las pistas tienen la misma frecuencia, canales y longitud que la entrada.
 """
 from __future__ import annotations
 
@@ -19,12 +21,12 @@ from typing import Callable, Protocol
 import numpy as np
 
 from .. import audio_io
-from ..config import (DEMUCS_STEMS, MELODY_OPTION, PITCHED_SOURCES, SELECTABLE,
-                      STEM_BY_ID, models_dir)
+from ..config import BASE_STEMS, STEM_BY_ID
 from . import melody as melody_mod
-from .models import ModelError, verify_model
+from .models import verify_model
 
-SILENCE_DB = -60.0
+EMPTY_DB = -60.0          # por debajo: vacía
+WEAK_REL_DB = -30.0       # 30 dB por debajo de la mezcla: posiblemente vacía
 MODEL_ID = "htdemucs_6s"
 
 
@@ -46,7 +48,6 @@ class Backend(Protocol):
 class Request:
     input: str
     out_root: str
-    stems: list[str]                 # subconjunto de SELECTABLE (+ MELODY_OPTION)
     device: str = "auto"             # auto | cpu | cuda
     shifts: int = 1
     overlap: float = 0.25
@@ -59,7 +60,9 @@ class TrackResult:
     path: str
     color: str
     rms_db: float
+    status: str = "ok"               # ok | weak | empty
     experimental: bool = False
+    sources: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -71,6 +74,14 @@ class Result:
     notes: list[str] = field(default_factory=list)
     device: str = "cpu"
     seconds: float = 0.0
+
+
+def classify(level_db: float, mix_db: float) -> str:
+    if level_db < EMPTY_DB:
+        return "empty"
+    if level_db < mix_db + WEAK_REL_DB:
+        return "weak"
+    return "ok"
 
 
 # --------------------------------------------------------------------------- Demucs
@@ -150,40 +161,24 @@ class DemucsBackend:
 
 # --------------------------------------------------------------------------- canal
 
-def plan_outputs(selected: list[str]) -> list[str]:
-    """Lista ordenada de pistas que se intentarán generar."""
-    inst = [s for s in SELECTABLE if s in selected]
-    out = list(inst)
-    if MELODY_OPTION in selected:
-        out += ["melody", "harmony"]
-    out.append("other")
-    return out
-
-
 def run(req: Request, backend_factory: Callable[[str], Backend] | None = None,
         emit: Callable[[dict], None] = lambda e: None,
         cancelled: Callable[[], bool] = lambda: False) -> Result:
     t0 = time.time()
-    selected = [s for s in req.stems if s in SELECTABLE or s == MELODY_OPTION]
-    if not selected:
-        raise ValueError("Selecciona al menos una pista para separar.")
 
     def stage(name: str, msg: str, frac: float):
         emit({"type": "stage", "stage": name, "message": msg, "progress": round(frac, 4)})
         if cancelled():
             raise Cancelled()
 
-    # 1. Leer entrada -------------------------------------------------------
     stage("load", "Leyendo el audio…", 0.01)
     mix, sr = audio_io.read(req.input)
     frames, channels = mix.shape
-
     out_dir = Path(req.out_root) / safe_folder_name(Path(req.input).stem)
     out_dir.mkdir(parents=True, exist_ok=True)
 
     notes: list[str] = []
-    # 2. Modelo ---------------------------------------------------------------
-    device, warn = ("cpu", None)
+    device = "cpu"
     if backend_factory is None:
         device, warn = resolve_device(req.device)
         if warn:
@@ -195,18 +190,16 @@ def run(req: Request, backend_factory: Callable[[str], Backend] | None = None,
         stage("model", "Cargando modelo…", 0.03)
         backend = backend_factory(req.device)
 
-    # 3. Separación ------------------------------------------------------------
     stage("separate", f"Separando instrumentos ({backend.name})…", 0.05)
     work = audio_io.resample(audio_io.to_stereo(mix), sr, backend.samplerate)
 
     def sep_progress(p):
-        emit({"type": "progress", "stage": "separate", "progress": round(0.05 + 0.75 * p, 4)})
+        emit({"type": "progress", "stage": "separate", "progress": round(0.05 + 0.85 * p, 4)})
         if cancelled():
             raise Cancelled()
 
     sources = backend.separate(work, sep_progress)
 
-    # Volver al formato exacto de la entrada (sr, canales, longitud).
     stems: dict[str, np.ndarray] = {}
     for name, y in sources.items():
         y = audio_io.resample(y, backend.samplerate, sr)
@@ -216,85 +209,90 @@ def run(req: Request, backend_factory: Callable[[str], Backend] | None = None,
         elif channels > 2:
             y = np.concatenate([y, np.zeros((frames, channels - 2), np.float32)], axis=1)
         stems[name] = y.astype(np.float32)
+    # Residuo de la red → «Otros»: la suma de las pistas es la mezcla exacta.
+    stems["other"] = stems.get("other", np.zeros_like(mix)) + (mix - sum(stems.values()))
 
-    # El residuo de la red (mezcla − suma de fuentes) va a «other» del modelo.
-    residual = mix - sum(stems.values())
-    stems["other"] = stems.get("other", 0) + residual
-
-    # 4. Construir las pistas de salida --------------------------------------
-    tracks: dict[str, np.ndarray] = {}
-    for s in SELECTABLE:
-        if s in selected:
-            if s not in stems:
-                notes.append(f"El modelo no ofrece «{STEM_BY_ID[s].label}»; no se genera.")
-                continue
-            tracks[s] = stems[s]
-
-    if MELODY_OPTION in selected:
-        stage("melody", "Analizando melodía y armonía (experimental)…", 0.82)
-        pitched = [p for p in PITCHED_SOURCES if p not in tracks and p in stems
-                   and audio_io.rms_db(stems[p]) > SILENCE_DB]
-        if not pitched:
-            notes.append("No queda material melódico sin separar para calcular melodía/armonía. "
-                         "Desmarca «Voces», «Guitarra» o «Piano» para que entren en el análisis.")
-        else:
-            src = sum(stems[p] for p in pitched)
-            lead = None
-            if "vocals" in pitched and audio_io.rms_db(stems["vocals"]) > audio_io.rms_db(mix) - 30:
-                lead = stems["vocals"]
-                notes.append("Melodía tomada de la línea vocal principal.")
-            else:
-                notes.append("No hay voz suficiente: melodía tomada del instrumento predominante.")
-            mel, harm, midi_notes = melody_mod.extract(
-                src, sr, lead=lead,
-                progress=lambda p: emit({"type": "progress", "stage": "melody",
-                                         "progress": round(0.82 + 0.1 * p, 4)}))
-            tracks["melody"], tracks["harmony"] = mel, harm
-            if midi_notes:
-                melody_mod.write_midi(str(out_dir / "Melodia.mid"), midi_notes)
-                notes.append(f"Melodía exportada también como MIDI ({len(midi_notes)} notas).")
-            used = ", ".join(STEM_BY_ID[p].label for p in pitched)
-            notes.append(f"Melodía/armonía calculadas a partir de: {used}.")
-
-    if cancelled():
-        raise Cancelled()
-
-    # Pistas seleccionadas que el modelo dejó prácticamente vacías: no se
-    # exportan y su contenido pasa a «Otros», para que la suma siga siendo exacta.
-    for tid in list(tracks):
-        level = audio_io.rms_db(tracks[tid])
-        if level < SILENCE_DB:
-            notes.append(f"«{STEM_BY_ID[tid].label}»: el modelo no encontró ese instrumento "
-                         f"({level:.0f} dBFS); no se exporta y lo poco que había queda en «Otros».")
-            del tracks[tid]
-
-    # «Otros»: complemento exacto.
-    other = mix - (sum(tracks.values()) if tracks else 0)
-    tracks["other"] = other.astype(np.float32)
-
-    # 5. Exportar ----------------------------------------------------------------
-    stage("export", "Guardando pistas…", 0.93)
+    stage("export", "Guardando pistas…", 0.92)
+    mix_db = audio_io.rms_db(mix)
     result = Result(folder=str(out_dir), samplerate=sr, frames=frames, device=device)
-    for tid in plan_outputs(selected):
-        if tid not in tracks:
+    for tid in BASE_STEMS:
+        if tid not in stems:
             continue
-        y = tracks[tid]
+        y = stems[tid]
         level = audio_io.rms_db(y)
-        if level < SILENCE_DB:  # solo puede ser «Otros»
-            notes.append(f"«Otros» está prácticamente en silencio ({level:.0f} dBFS); no se exporta.")
-            continue
+        status = classify(level, mix_db)
         d = STEM_BY_ID[tid]
         path = out_dir / f"{d.file_name}.wav"
         audio_io.write_atomic(path, y, sr, subtype="FLOAT")
-        tr = TrackResult(tid, d.label, str(path), d.color, round(level, 1), d.experimental)
+        tr = TrackResult(tid, d.label, str(path), d.color, round(level, 1), status)
         result.tracks.append(tr)
         emit({"type": "track", **tr.__dict__})
         if cancelled():
             raise Cancelled()
-
+    weak = [t.name for t in result.tracks if t.status != "ok"]
+    if weak:
+        notes.append("Posiblemente vacías o con solo sangrado de otros instrumentos: "
+                     + ", ".join(weak) + ". Escúchalas antes de descartarlas.")
     result.notes = notes
     result.seconds = round(time.time() - t0, 2)
-    _write_report(out_dir, req, result, backend.name)
+    _write_report(out_dir, Path(req.input).name, result, backend.name)
+    return result
+
+
+def run_melody(folder: str, source_ids: list[str],
+               emit: Callable[[dict], None] = lambda e: None,
+               cancelled: Callable[[], bool] = lambda: False) -> Result:
+    """Calcula Melodía y Armonía a partir de pistas ya separadas en `folder`."""
+    t0 = time.time()
+    folder_p = Path(folder)
+    source_ids = [s for s in BASE_STEMS if s in source_ids]
+    if not source_ids:
+        raise ValueError("Elige al menos una pista de origen para la melodía.")
+    emit({"type": "stage", "stage": "load", "message": "Leyendo pistas…", "progress": 0.02})
+    data, sr = {}, None
+    for sid in source_ids:
+        x, sr_i = audio_io.read(folder_p / f"{STEM_BY_ID[sid].file_name}.wav")
+        if sr is not None and sr_i != sr:
+            raise ValueError("Las pistas de origen tienen distinta frecuencia de muestreo.")
+        data[sid], sr = x, sr_i
+    src = sum(data.values())
+    notes = []
+    lead = None
+    if "vocals" in data and audio_io.rms_db(data["vocals"]) > audio_io.rms_db(src) - 20:
+        lead = data["vocals"]
+        notes.append("Melodía tomada de la pista de voces.")
+    else:
+        notes.append("Melodía tomada del instrumento predominante de las pistas elegidas.")
+    if cancelled():
+        raise Cancelled()
+    emit({"type": "stage", "stage": "melody", "message": "Analizando melodía y armonía (experimental)…",
+          "progress": 0.1})
+    mel, harm, midi_notes = melody_mod.extract(
+        src, sr, lead=lead,
+        progress=lambda p: emit({"type": "progress", "stage": "melody", "progress": round(0.1 + 0.8 * p, 4)}))
+    if cancelled():
+        raise Cancelled()
+    emit({"type": "stage", "stage": "export", "message": "Guardando melodía y armonía…", "progress": 0.92})
+    result = Result(folder=str(folder_p), samplerate=sr, frames=src.shape[0])
+    src_db = audio_io.rms_db(src)
+    for tid, y in (("melody", mel), ("harmony", harm)):
+        d = STEM_BY_ID[tid]
+        path = folder_p / f"{d.file_name}.wav"
+        audio_io.write_atomic(path, y, sr, subtype="FLOAT")
+        level = audio_io.rms_db(y)
+        tr = TrackResult(tid, d.label, str(path), d.color, round(level, 1), classify(level, src_db),
+                         experimental=True, sources=list(source_ids))
+        result.tracks.append(tr)
+        emit({"type": "track", **tr.__dict__})
+    midi = folder_p / "Melodia.mid"
+    if midi_notes:
+        melody_mod.write_midi(str(midi), midi_notes)
+        notes.append(f"Melodía exportada también como MIDI ({len(midi_notes)} notas).")
+    elif midi.exists():
+        midi.unlink()
+    notes.append("Origen: " + ", ".join(STEM_BY_ID[s].label for s in source_ids) + ".")
+    result.notes = notes
+    result.seconds = round(time.time() - t0, 2)
     return result
 
 
@@ -304,15 +302,16 @@ def safe_folder_name(name: str) -> str:
     return cleaned[:120] or "cancion"
 
 
-def _write_report(out_dir: Path, req: Request, res: Result, backend: str) -> None:
+def _write_report(out_dir: Path, input_name: str, res: Result, backend: str) -> None:
     report = {
-        "input": Path(req.input).name,
+        "input": input_name,
         "backend": backend,
         "device": res.device,
         "samplerate": res.samplerate,
         "frames": res.frames,
         "seconds": res.seconds,
-        "tracks": [{"id": t.id, "file": Path(t.path).name, "rms_db": t.rms_db} for t in res.tracks],
+        "tracks": [{"id": t.id, "file": Path(t.path).name, "rms_db": t.rms_db, "status": t.status}
+                   for t in res.tracks],
         "notes": res.notes,
     }
     (out_dir / "informe_separacion.json").write_text(

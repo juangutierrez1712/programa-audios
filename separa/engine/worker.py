@@ -1,11 +1,12 @@
 """Proceso del motor. Se lanza como hijo de la interfaz:
 
-    SeparaEngine.exe --engine [--cancel-file F --parent-pid N] separate --input X --out Y --stems a,b --device auto
-    SeparaStudio.exe --engine install-model
-    SeparaStudio.exe --engine status
+    SeparaEngine.exe --engine [--cancel-file F --parent-pid N] separate --input X --out Y --device auto
+    SeparaEngine.exe --engine melody --folder Y --sources vocals,guitar
+    SeparaEngine.exe --engine install-model
+    SeparaEngine.exe --engine status
 
 stdout se reserva para eventos JSON (uno por línea). Los logs técnicos van a
-stderr y al archivo de log por usuario. Para cancelar, la interfaz cierra la
+stderr y al archivo de log por usuario. Para cancelar, la interfaz crea
 el archivo indicado en --cancel-file (o termina el proceso). Con --parent-pid
 el motor se detiene solo si la interfaz muere. stdin NO se usa (ver _watchdog).
 """
@@ -115,9 +116,12 @@ def main(argv: list[str]) -> int:
     s = sub.add_parser("separate")
     s.add_argument("--input", required=True)
     s.add_argument("--out", required=True)
-    s.add_argument("--stems", required=True)
+    s.add_argument("--stems", default="", help="obsoleto: se separan siempre todas las pistas")
     s.add_argument("--device", default="auto", choices=["auto", "cpu", "cuda"])
     s.add_argument("--shifts", type=int, default=1)
+    m = sub.add_parser("melody")
+    m.add_argument("--folder", required=True)
+    m.add_argument("--sources", required=True)
     sub.add_parser("install-model")
     sub.add_parser("status")
     args = ap.parse_args(argv)
@@ -150,20 +154,25 @@ def main(argv: list[str]) -> int:
             emit({"type": "done", "message": "Modelo instalado y verificado."})
             return 0
 
-        from .separator import Cancelled, Request, run
-        req = Request(input=args.input, out_root=args.out,
-                      stems=[x for x in args.stems.split(",") if x],
-                      device=args.device, shifts=args.shifts)
-        log.info("separate stems=%s device=%s", req.stems, req.device)
+        from .separator import Cancelled, Request, run, run_melody
+
+        def finish(res) -> int:
+            emit({"type": "done", "folder": res.folder, "samplerate": res.samplerate,
+                  "frames": res.frames, "device": res.device, "seconds": res.seconds,
+                  "notes": res.notes, "tracks": [t.__dict__ for t in res.tracks]})
+            return 0
+
         try:
-            res = run(req, emit=emit, cancelled=_cancel.is_set)
+            if args.cmd == "melody":
+                log.info("melody sources=%s", args.sources)
+                return finish(run_melody(args.folder, [x for x in args.sources.split(",") if x],
+                                         emit=emit, cancelled=_cancel.is_set))
+            req = Request(input=args.input, out_root=args.out, device=args.device, shifts=args.shifts)
+            log.info("separate device=%s", req.device)
+            return finish(run(req, emit=emit, cancelled=_cancel.is_set))
         except Cancelled:
-            emit({"type": "cancelled", "message": "Separación cancelada."})
+            emit({"type": "cancelled", "message": "Proceso cancelado."})
             return 2
-        emit({"type": "done", "folder": res.folder, "samplerate": res.samplerate,
-              "frames": res.frames, "device": res.device, "seconds": res.seconds,
-              "notes": res.notes, "tracks": [t.__dict__ for t in res.tracks]})
-        return 0
     except Exception as exc:
         code, msg, hint = classify_error(exc)
         if code == "INTERNAL":

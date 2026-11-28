@@ -10,12 +10,15 @@ en pistas independientes **en el propio equipo, sin internet ni suscripciones**:
 | Bajo | Demucs v4 |
 | Guitarra | Demucs v4 (calidad aceptable) |
 | Piano y teclados | Demucs v4 (**calidad limitada**: los autores avisan de sangrado y artefactos) |
-| Melodía / Armonía *(experimental)* | Análisis de altura + máscara armónica sobre el material melódico no separado. Exporta también `Melodia.mid` |
-| Otros | Siempre: todo lo que no hayas seleccionado. La suma de todas las pistas reconstruye la mezcla |
+| Otros | Todo lo que el modelo no reconoce como lo anterior (vientos, cuerdas, sintetizadores…) |
+| Melodía / Armonía *(experimental, paso aparte)* | Análisis de altura + máscara armónica sobre las pistas que elijas. Exporta también `Melodia.mid` |
 
-Después de separar puedes **escuchar todas las pistas sincronizadas** con mute, solo y volumen por pista,
-mover el cabezal, **exportar la mezcla** tal como suena, **descargar cada pista** (quedan como WAV en la
-carpeta elegida) y **guardar el proyecto** (`.separa`) para reabrirlo después.
+**Flujo: separar todo primero, elegir después.** Se separan siempre las seis pistas en una pasada (elegir
+antes no ahorraría tiempo). Cada pista muestra su nivel y, si el modelo encontró muy poco, la etiqueta
+«POSIBLEMENTE VACÍA» o «VACÍA» (nada se oculta: decide el oído). Luego puedes **escuchar todas las
+pistas sincronizadas** con mute, solo y volumen, mover el cabezal, **Exportar pistas…** (eliges cuáles;
+lo no elegido puede ir a «Otros» y la suma sigue reconstruyendo la canción), calcular **Melodía y
+armonía…** sobre las pistas que elijas, **exportar la mezcla** tal como suena y **guardar el proyecto**.
 
 ![Captura](docs/captura.png)
 
@@ -65,8 +68,9 @@ separa/              código de la aplicación
   engine/            motor de separación (proceso aparte, JSON Lines)
   ui/                interfaz PySide6 (Qt)
   mixer.py           mezclador sample-accurate y exportación offline
+  stem_export.py     «Exportar pistas…» (elegir pistas + resto en «Otros»)
 models/manifest.json modelos permitidos, hashes y licencias
 scripts/             entorno, compilación, audio de prueba, evaluación, licencias
 packaging/           PyInstaller + Inno Setup
-tests/               28 pruebas automáticas (pytest)
+tests/               40 pruebas automáticas (pytest)
 ```
